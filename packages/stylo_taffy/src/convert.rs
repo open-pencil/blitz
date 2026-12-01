@@ -277,6 +277,7 @@ pub fn display(input: stylo::Display) -> taffy::Display {
         #[cfg(not(feature = "table"))]
         stylo::DisplayOutside::TableCaption => {}
         stylo::DisplayOutside::InternalTable => {}
+        stylo::DisplayOutside::InternalRuby => {}
     };
 
     display

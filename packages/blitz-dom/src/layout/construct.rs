@@ -435,7 +435,7 @@ fn classify_flow_children(
                     classification.all_inline = false;
                     classification.has_internal_table = true;
                 }
-                DisplayOutside::Inline => {
+                DisplayOutside::Inline | DisplayOutside::InternalRuby => {
                     classification.all_block = false;
 
                     // We need the "complex" tree fixing when an inline contains a block
