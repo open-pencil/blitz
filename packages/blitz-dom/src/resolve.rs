@@ -14,6 +14,8 @@ use rayon::prelude::*;
 // Should use thread_local crate with ThreadLocal value store in the Document.
 thread_local! {
     pub(crate) static LAYOUT_CTX: RefCell<Option<Box<LayoutContext<TextBrush>>>> = const { RefCell::new(None) };
+    #[cfg(feature = "parallel-construct")]
+    static TEXT_TRANSFORMER: RefCell<Option<Box<parley_web::TextTransformer>>> = const { RefCell::new(None) };
 }
 
 use taffy::AvailableSpace;
@@ -106,6 +108,10 @@ impl BaseDocument {
 
         // Next we resolve layout with the data resolved by stlist
         self.resolve_layout();
+        self.clamp_viewport_scroll();
+        self.clamp_scroll_animation();
+        self.queue_scrollend_events();
+        self.check_resize_observers();
         timer.record_time("layout");
         self.nodes.bump_geometry_generation();
 
@@ -173,7 +179,11 @@ impl BaseDocument {
 
         let scale = self.viewport.scale_f64();
 
+        // Anonymous boxes are never skipped: damage marking walks the DOM
+        // parent chain, which bypasses them, so a damaged descendant may be
+        // reachable only through an undamaged anonymous box.
         if !resolve_all
+            && !self.nodes[node_id].is_anonymous()
             && !self.nodes[node_id]
                 .damage()
                 .map(|d| d.contains(style::selector_parser::RestyleDamage::RECALCULATE_OVERFLOW))
@@ -367,6 +377,10 @@ impl BaseDocument {
                         .unwrap_or_else(|| Box::new(LayoutContext::new()));
                     #[cfg(feature = "parallel-construct")]
                     let layout_ctx_mut = &mut layout_ctx;
+                    #[cfg(feature = "parallel-construct")]
+                    let mut text_transformer = TEXT_TRANSFORMER.take().unwrap_or_default();
+                    #[cfg(feature = "parallel-construct")]
+                    let text_transformer_mut = &mut *text_transformer;
 
                     #[cfg(feature = "parallel-construct")]
                     let mut font_ctx = self
@@ -379,6 +393,8 @@ impl BaseDocument {
                     #[cfg(not(feature = "parallel-construct"))]
                     let layout_ctx_mut = &mut self.layout_ctx;
                     #[cfg(not(feature = "parallel-construct"))]
+                    let text_transformer_mut = &mut self.text_transformer;
+                    #[cfg(not(feature = "parallel-construct"))]
                     let font_ctx_mut = &mut *self.font_ctx.lock().unwrap();
 
                     layout.content_widths = None;
@@ -386,6 +402,7 @@ impl BaseDocument {
                         &self.nodes,
                         layout_ctx_mut,
                         font_ctx_mut,
+                        text_transformer_mut,
                         &mut layout,
                         self.viewport.scale(),
                         task.node_id,
@@ -394,6 +411,7 @@ impl BaseDocument {
                     #[cfg(feature = "parallel-construct")]
                     {
                         LAYOUT_CTX.set(Some(layout_ctx));
+                        TEXT_TRANSFORMER.set(Some(text_transformer));
                     }
 
                     // If layout doesn't contain any inline boxes, then it is safe to populate the content_widths
