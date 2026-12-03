@@ -28,7 +28,8 @@ use crate::{
         CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
     },
     node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
-    qual_name, stylo_to_parley,
+    qual_name,
+    text::parley::stylo_to_parley,
 };
 
 use super::{
@@ -251,18 +252,26 @@ fn push_children_and_pseudos(layout_children: &mut ThinVec<NodeId>, node: &Node)
 struct WrapContext {
     /// The container whose style anonymous blocks inherit from.
     container_node_id: NodeId,
-    needs_wrap: fn(NodeKind, DisplayOutside) -> bool,
+    needs_wrap: fn(&Node, DisplayOutside, bool) -> bool,
 }
 
-fn block_item_needs_wrap(child_node_kind: NodeKind, display_outside: DisplayOutside) -> bool {
-    child_node_kind == NodeKind::Text || display_outside == DisplayOutside::Inline
+/// The wrap rules take the child, its outer display, and whether an anonymous
+/// block is open (the previous child was wrapped).
+fn block_item_needs_wrap(child: &Node, display_outside: DisplayOutside, _open: bool) -> bool {
+    child.data.kind() == NodeKind::Text || display_outside == DisplayOutside::Inline
 }
 
 /// Used for flex/grid containers, and for flow containers whose in-flow
 /// children are all out-of-flow (where inline elements are pushed raw, but
 /// bare text still cannot be laid out directly).
-fn text_item_needs_wrap(child_node_kind: NodeKind, _display_outside: DisplayOutside) -> bool {
-    child_node_kind == NodeKind::Text
+///
+/// A `<br>` after text goes into the text's anonymous block, so that it
+/// breaks the line as in browsers instead of becoming an item of its own
+/// that splits the text into separate items. (Chromium also wraps a `<br>`
+/// with no text before it; Firefox does not.)
+fn text_item_needs_wrap(child: &Node, _display_outside: DisplayOutside, open: bool) -> bool {
+    child.data.kind() == NodeKind::Text
+        || (open && child.data.is_element_with_tag_name(&local_name!("br")))
 }
 
 /// Push a single hoisted child, recursing through display:contents nodes and
@@ -280,13 +289,12 @@ fn push_hoisted_child(
         return;
     }
     if let Some(wrap_ctx) = wrap {
-        let child_node_kind = child.data.kind();
         let display_outside = if child.is_or_contains_block() {
             DisplayOutside::Block
         } else {
             child_display.outside()
         };
-        if (wrap_ctx.needs_wrap)(child_node_kind, display_outside) {
+        if (wrap_ctx.needs_wrap)(child, display_outside, out.anonymous_block_id.is_some()) {
             out.push_wrapped(wrap_ctx.container_node_id, child_id, doc);
             return;
         }
@@ -434,7 +442,7 @@ fn classify_flow_children(
                     classification.all_inline = false;
                     classification.has_internal_table = true;
                 }
-                DisplayOutside::Inline => {
+                DisplayOutside::Inline | DisplayOutside::InternalRuby => {
                     classification.all_block = false;
 
                     // We need the "complex" tree fixing when an inline contains a block
@@ -1070,7 +1078,7 @@ fn collect_complex_layout_children(
     container_node_id: NodeId,
     out: &mut LayoutChildren,
     child_flow: ChildFlow,
-    needs_wrap: fn(NodeKind, DisplayOutside) -> bool,
+    needs_wrap: fn(&Node, DisplayOutside, bool) -> bool,
 ) {
     doc.iter_children_and_pseudos_mut(container_node_id, |child_id, doc| {
         // Get node kind (text, element, comment, etc)
@@ -1135,7 +1143,11 @@ fn collect_complex_layout_children(
         }
         // Push nodes that need wrapping into the current "anonymous block container".
         // If there is not an open one then we create one.
-        else if needs_wrap(child_node_kind, display_outside) {
+        else if needs_wrap(
+            &doc.nodes[child_id],
+            display_outside,
+            out.anonymous_block_id.is_some(),
+        ) {
             out.push_wrapped(container_node_id, child_id, doc);
         }
         // Else push the child directly (and close any open "anonymous block container")
@@ -1188,9 +1200,9 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
         unreachable!();
     };
 
+    text_input_data.set_scale(doc.viewport.scale());
+    text_input_data.set_wrap_width(None);
     let editor = &mut text_input_data.editor;
-    editor.set_scale(doc.viewport.scale_f64() as f32);
-    editor.set_width(None);
 
     let styles = editor.edit_styles();
     styles.retain(|_| false);
@@ -1214,7 +1226,11 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
     editor.set_alignment(alignment);
     editor.set_base_direction(base_direction);
 
-    editor.refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
+    // A single-line input never wraps, so its text is laid out now. A textarea's is laid out once
+    // layout knows its width.
+    if !is_multiline {
+        editor.refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
+    }
 }
 
 fn create_checkbox_input(doc: &mut BaseDocument, input_element_id: NodeId) {

@@ -6,6 +6,7 @@
 
 use crate::node::{ComputedStyleRef, ImageData, NodeData, SpecialElementData};
 use crate::{document::BaseDocument, dom_node_id, node::Node, taffy_node_id};
+use blitz_traits::node_id::NodeId as DomNodeId;
 use markup5ever::{LocalName, local_name};
 use std::cell::Ref;
 use std::ops::{Deref, DerefMut};
@@ -15,9 +16,9 @@ use style::values::computed::length_percentage::CalcLengthPercentage;
 use stylo_taffy::CopyStyleGetters;
 use stylo_taffy::TaffyStyloStyle;
 use taffy::{
-    BlockContext, CoreStyle as _, DetailedLayoutInfo, FlexDirection, LayoutContainingBlock,
-    LayoutPartialTree, MaybeMath as _, NodeId, ResolveOrZero, RoundTree, RunMode,
-    TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
+    BlockContext, CalcHandle, CoreStyle as _, DetailedLayoutInfo, FlexDirection,
+    LayoutContainingBlock, LayoutPartialTree, MaybeMath as _, NodeId, ResolveOrZero, RoundTree,
+    RunMode, TraversePartialTree, TraverseTree, compute_block_layout, compute_cached_layout,
     compute_flexbox_layout, compute_grid_layout, compute_leaf_layout, compute_oof_layout,
     compute_table_layout, prelude::*,
 };
@@ -29,7 +30,6 @@ pub(crate) mod list;
 pub(crate) mod paint_tree;
 pub(crate) mod replaced;
 pub(crate) mod table;
-pub(crate) mod text_transform;
 #[cfg(feature = "writing-mode")]
 pub(crate) mod writing_mode;
 
@@ -72,8 +72,8 @@ fn tag_intrinsic_sizes(
     (IntrinsicSizes::default(), DEFAULT_OBJECT_SIZE)
 }
 
-pub(crate) fn resolve_calc_value(calc_ptr: *const (), parent_size: f32) -> f32 {
-    let calc = unsafe { &*(calc_ptr as *const CalcLengthPercentage) };
+pub(crate) fn resolve_calc_value(calc: CalcHandle, parent_size: f32) -> f32 {
+    let calc = unsafe { &*(calc.ptr() as *const CalcLengthPercentage) };
     let result = calc.resolve(CSSPixelLength::new(parent_size));
     result.px()
 }
@@ -158,6 +158,46 @@ impl DerefMut for LayoutPassState<'_> {
     }
 }
 
+impl BaseDocument {
+    /// Recursively clear hoisted child lists for this node and its subtree,
+    /// including anonymous blocks and pseudo-elements.
+    pub(crate) fn clear_subtree_hoisted_children(&self, node_id: DomNodeId) {
+        let Some(node) = self.nodes.get(node_id) else {
+            return;
+        };
+        self.clear_hoisted_children(node);
+        for &child in &node.anonymous_blocks {
+            self.clear_subtree_hoisted_children(child);
+        }
+        // Anonymous blocks borrow their children from the DOM tree.
+        if !node.is_anonymous() {
+            for child in node
+                .children
+                .iter()
+                .copied()
+                .chain(node.before())
+                .chain(node.after())
+            {
+                self.clear_subtree_hoisted_children(child);
+            }
+        }
+    }
+
+    fn clear_hoisted_children(&self, containing_block: &Node) {
+        let mut hoisted = containing_block.hoisted_children.borrow_mut();
+        for &hoisted_id in hoisted.iter() {
+            // A box which has since been claimed by another containing block
+            // must keep pointing at that one.
+            if let Some(node) = self.nodes.get(hoisted_id) {
+                if node.oof_containing_block.get() == Some(containing_block.id) {
+                    node.oof_containing_block.set(None);
+                }
+            }
+        }
+        hoisted.clear();
+    }
+}
+
 impl LayoutPassState<'_> {
     fn node_from_id(&self, node_id: taffy::prelude::NodeId) -> &Node {
         &self.nodes[dom_node_id(node_id)]
@@ -165,9 +205,7 @@ impl LayoutPassState<'_> {
     fn node_from_id_mut(&mut self, node_id: taffy::prelude::NodeId) -> &mut Node {
         &mut self.nodes[dom_node_id(node_id)]
     }
-}
 
-impl LayoutPassState<'_> {
     /// Run the node's layout algorithm, then lay out the out-of-flow (absolute/fixed)
     /// boxes for which it is the containing block. Must be called inside the layout
     /// cache wrapper so that cache hits do not re-run the out-of-flow pass.
@@ -313,14 +351,13 @@ impl LayoutPassState<'_> {
                         };
                         let content_width = (output.size.width - pb.horizontal_axis_sum()).max(0.0);
                         let doc = &mut *self.doc;
-                        let scale = doc.viewport.scale();
                         let node = &mut doc.nodes[dom_node_id(node_id)];
                         if let Some(input) = node
                             .data
                             .downcast_element_mut()
                             .and_then(|el| el.text_input_data_mut())
                         {
-                            input.editor.set_width(Some(content_width * scale));
+                            input.set_wrap_width(Some(content_width));
                             input.editor.refresh_layout(
                                 &mut doc.font_ctx.lock().unwrap(),
                                 &mut doc.layout_ctx,
@@ -636,8 +673,8 @@ impl LayoutPartialTree for LayoutPassState<'_> {
         *self.node_from_id_mut(node_id).unrounded_layout_mut() = *layout;
     }
 
-    fn resolve_calc_value(&self, calc_ptr: *const (), parent_size: f32) -> f32 {
-        resolve_calc_value(calc_ptr, parent_size)
+    fn resolve_calc_value(&self, calc: CalcHandle, parent_size: f32) -> f32 {
+        resolve_calc_value(calc, parent_size)
     }
 
     #[inline(always)]
@@ -663,18 +700,7 @@ impl LayoutContainingBlock for LayoutPassState<'_> {
     }
 
     fn clear_hoisted_children(&mut self, node_id: NodeId) {
-        let containing_block = dom_node_id(node_id);
-        let mut hoisted = self.node_from_id(node_id).hoisted_children.borrow_mut();
-        for &hoisted_id in hoisted.iter() {
-            // A box which has since been claimed by another containing block
-            // must keep pointing at that one.
-            if let Some(node) = self.nodes.get(hoisted_id) {
-                if node.oof_containing_block.get() == Some(containing_block) {
-                    node.oof_containing_block.set(None);
-                }
-            }
-        }
-        hoisted.clear();
+        self.doc.clear_hoisted_children(self.node_from_id(node_id));
     }
 
     fn add_hoisted_children(&mut self, node_id: NodeId, hoisted: &[NodeId]) {
