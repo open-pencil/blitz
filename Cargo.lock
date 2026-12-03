@@ -853,7 +853,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.3",
  "shlex",
- "syn 3.0.6",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2220,7 +2220,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.6",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -8411,8 +8411,8 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.15.0"
-source = "git+https://github.com/DioxusLabs/taffy?rev=78da1fde30a73b6a5c3f64fed512315d61cae282#78da1fde30a73b6a5c3f64fed512315d61cae282"
+version = "0.16.1"
+source = "git+https://github.com/open-pencil/taffy?rev=940d23767a911a93ffe404e8f47133e820b589ba#940d23767a911a93ffe404e8f47133e820b589ba"
 dependencies = [
  "serde",
  "slotmap",

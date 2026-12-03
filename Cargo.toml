@@ -334,3 +334,9 @@ wgpu_context = { workspace = true }
 # [patch."https://github.com/linebender/parley"]
 # parley = { path = "../parley/parley" }
 # fontique = { path = "../parley/fontique" }
+
+# open-pencil/blitz: Taffy from open-pencil/taffy's `openpencil/taffy`, which carries the Taffy
+# pull requests this branch's Blitz ones need (OPENPENCIL.md). open-pencil/open-pencil patches
+# Taffy to the same branch in its own workspace, which is the patch that applies there.
+[patch."https://github.com/DioxusLabs/taffy"]
+taffy = { git = "https://github.com/open-pencil/taffy", rev = "940d23767a911a93ffe404e8f47133e820b589ba" }
