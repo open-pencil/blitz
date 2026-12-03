@@ -339,4 +339,4 @@ wgpu_context = { workspace = true }
 # pull requests this branch's Blitz ones need (OPENPENCIL.md). open-pencil/open-pencil patches
 # Taffy to the same branch in its own workspace, which is the patch that applies there.
 [patch."https://github.com/DioxusLabs/taffy"]
-taffy = { git = "https://github.com/open-pencil/taffy", rev = "940d23767a911a93ffe404e8f47133e820b589ba" }
+taffy = { git = "https://github.com/open-pencil/taffy", rev = "15f262bc037c8d91ec6b6cebdb1a736e65d68389" }
