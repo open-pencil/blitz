@@ -4,6 +4,7 @@ Branch `openpencil/blitz` of open-pencil/blitz: Blitz as [OpenPencil](https://gi
 
 - **Base:** Blitz main at `e01e5250` (Stylo 0.25, Parley 0.14, Taffy 0.16) merged into DioxusLabs/blitz#1370 at `494be313`, which lays CSS tables out with Taffy's table layout instead of a grid, so rows, row groups, and captions have boxes and columns are sized as browsers size them. #1370's table layout replaces the grid tables main changed since. Move the base when #1370 merges, to the upstream commit that holds it.
 - **Taffy:** the workspace `[patch]` in `Cargo.toml` takes Taffy from open-pencil/taffy's `openpencil/taffy`, which is Taffy v0.16.1 with DioxusLabs/taffy#1380 (table layout) and DioxusLabs/taffy#1361 (requested baselines) that the pull requests here need. open-pencil/open-pencil patches Taffy to the same branch in its own workspace, so HTML import and auto layout share one Taffy; move both revs together.
+- **skrifa 0.50:** the workspace takes skrifa 0.50 rather than main's 0.49, because skrifa 0.50 reads fonts with read-fonts 0.47, as Parley 0.14 does; OpenPencil's engine then carries one read-fonts. Vello and the anyrender backends still use 0.49, which only Blitz's own renderers build. Drop this when upstream moves to 0.50.
 - **No releases:** OpenPencil depends on a commit of this branch as a Cargo git dependency, so nothing is built or published here.
 
 ## Upstream pull requests carried

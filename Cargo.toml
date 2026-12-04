@@ -115,9 +115,9 @@ taffy = { git = "https://github.com/DioxusLabs/taffy", rev = "78da1fde30a73b6a5c
 # The font value types shared by the text backends, from Parley's release
 parlance = { version = "0.1.2", default-features = false, features = ["std"] }
 parley = { version = "0.14", default-features = false, features = ["std"] }
-skrifa = { version = "0.49", default-features = false, features = [
+skrifa = { version = "0.50", default-features = false, features = [
     "std",
-] } # Should match parley and vello versions
+] } # Should match parley's read-fonts (skrifa 0.50 and parley 0.14 both use read-fonts 0.47)
 
 # AnyRender
 anyrender = "0.15.0"
